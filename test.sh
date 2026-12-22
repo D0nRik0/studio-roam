@@ -1,6 +1,11 @@
 #!/bin/bash
 set -eu
 cd "$(dirname "$0")"
+if [[ ${1:-} == --driver ]]; then
+  mkdir -p build
+  swiftc app/Driver.swift script/DriverTest.swift -o build/DriverTest
+  exec build/DriverTest
+fi
 bash -n Setup.command
 /bin/zsh -n login/connect.zsh.in
 mkdir -p build

@@ -81,6 +81,30 @@ extension Bridge {
     loadRole()
     refresh()
   }
+  @MainActor func installDriver() {
+    guard studio, !fetchingDriver, device("BlackHole 2ch") == nil else { return }
+    fetchingDriver = true
+    driverNote = ""
+    Task {
+      defer { fetchingDriver = false }
+      do {
+        let file = try await DriverPackage.fetch()
+        guard studio, device("BlackHole 2ch") == nil, window?.isVisible == true else {
+          try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+          return
+        }
+        let installer = URL(fileURLWithPath: "/System/Library/CoreServices/Installer.app")
+        _ = try await NSWorkspace.shared.open(
+          [file], withApplicationAt: installer, configuration: .init())
+        driverNote = "Finish in Installer. After restarting, reopen Studio Roam to continue."
+      } catch is DriverPackage.Failure {
+        driverNote =
+          "The package failed verification. Nothing was installed. Check for a Studio Roam update."
+      } catch {
+        driverNote = "Couldn’t open the installer. Check your internet connection and try again."
+      }
+    }
+  }
   func refresh() {
     guard !role.isEmpty else { return }
     let permission = AVCaptureDevice.authorizationStatus(for: .audio)

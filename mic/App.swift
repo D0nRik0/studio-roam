@@ -12,6 +12,8 @@ var studio: Bool { prefs.string(forKey: "role") == "studio" }
   @Published var padState = "Choose your iPad"
   @Published var nearby: [String] = []
   @Published var pads: [String] = []
+  @Published var fetchingDriver = false
+  @Published var driverNote = ""
   @Published var installed = false
   @Published var selected = false
   @Published var busy = false

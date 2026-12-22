@@ -18,7 +18,7 @@ struct Dashboard: View {
     case .driver:
       return (
         "waveform", "Add the audio driver",
-        "Install BlackHole 2ch on this Mac once. We’ll detect it automatically. Leave your speakers as the output."
+        "We’ll download and verify the driver from Existential Audio. You’ll need an administrator password and a restart. Save your work first."
       )
     case .input:
       return (
@@ -82,7 +82,14 @@ struct Dashboard: View {
   }
   @ViewBuilder private var micAction: some View {
     switch model.step {
-    case .driver: Button("Get BlackHole 2ch ↗") { open("https://existential.audio/blackhole/") }
+    case .driver:
+      Button(model.fetchingDriver ? "Downloading and verifying…" : "Install BlackHole 2ch") {
+        model.installDriver()
+      }.disabled(model.fetchingDriver)
+      if !model.driverNote.isEmpty {
+        Text(model.driverNote).font(.callout).multilineTextAlignment(.center).fixedSize(
+          horizontal: false, vertical: true)
+      }
     case .input: Button("Use BlackHole 2ch") { model.selectMic() }
     case .receiver, .arm:
       Button(desktop ? "Enable receiver" : "Enable microphone") { model.toggle() }.disabled(
@@ -334,11 +341,12 @@ struct Dashboard: View {
       Divider()
       HStack {
         if model.role.isEmpty {
-          Text("Version 0.3 · Preview").foregroundStyle(.secondary)
+          Text("Version 0.4 · Preview").foregroundStyle(.secondary)
         } else {
           Toggle(
             "Open at login", isOn: Binding(get: { model.autoLogin }, set: { _ in model.atLogin() }))
-          Button("Change role") { model.choose("") }.disabled(model.busy || model.asked)
+          Button("Change role") { model.choose("") }.disabled(
+            model.busy || model.asked || model.fetchingDriver)
         }
         Spacer()
         Button("Guide") { open("https://github.com/D0nRik0/studio-roam#readme") }

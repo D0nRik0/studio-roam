@@ -4,7 +4,7 @@
 
 Use a nearby MacBook as an on-demand microphone, reconnect a trusted iPad as your desktop display, and open the other Mac’s screen. Install the same app on both Macs. No app goes on the iPad.
 
-[Download the macOS preview](https://github.com/D0nRik0/studio-roam/releases/download/v0.3.0/Studio-Roam.dmg) · [Release notes and checksum](https://github.com/D0nRik0/studio-roam/releases/tag/v0.3.0)
+[Download the macOS preview](https://github.com/D0nRik0/studio-roam/releases/download/v0.4.0/Studio-Roam.dmg) · [Release notes and checksum](https://github.com/D0nRik0/studio-roam/releases/tag/v0.4.0)
 
 ## Start here
 
@@ -20,9 +20,11 @@ Reopen setup from the two-display icon in the menu bar. Enable **Open at login**
 
 ## Speak into the MacBook
 
-1. On the desktop, install [BlackHole 2ch](https://existential.audio/blackhole/) separately and click **Use BlackHole 2ch** if prompted. Keep speakers or headphones as output.
+1. On the desktop, click **Install BlackHole 2ch** if prompted. Studio Roam fetches the official [BlackHole 2ch](https://existential.audio/blackhole/) installer from Existential Audio over HTTPS and checks its SHA-256 and macOS installer assessment. Finish in Apple Installer with an administrator password, restart with a backup screen available, then reopen Studio Roam. Click **Use BlackHole 2ch** if prompted. Keep speakers or headphones as output.
 2. Click **Copy invite** on the desktop, then **Paste invite** on the companion using Universal Clipboard or another trusted private clipboard transfer. Check the desktop name. Choose **Enable microphone** and allow access.
 3. On the desktop, click **Test mic · 10 seconds** and speak near the laptop. The meter checks incoming sound without saving it. Then try your preferred desktop app to verify its input.
+
+Only desktop microphone setup needs the driver. The disk image does not redistribute it. The download needs internet access. If verification fails, check for an app update before retrying.
 
 Keep the invite private. The desktop tries to clear its unchanged clipboard after two minutes. That does not invalidate a copied invite. If it was exposed, choose **Reset pairing** under **Connection options**.
 
@@ -62,6 +64,7 @@ With Xcode or recent macOS command line tools, double-click **Setup.command** to
 
 ```sh
 ./test.sh --package
+./test.sh --driver  # online package verification only, no installation
 ./script/check_routes.sh --tailscale  # omit --tailscale for LAN only
 ./script/build_and_run.sh --verify
 ```

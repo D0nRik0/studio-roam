@@ -14,7 +14,7 @@ iconutil -c icns build/Studio.iconset -o "$app/Contents/Resources/Studio.icns"
 for arch in arm64 x86_64; do
   target="$arch-apple-macosx14.2"
   clang -target "$target" -fobjc-arc -c display/Display.m -o "build/display-$arch.o"
-  swiftc -swift-version 5 -O -target "$target" -import-objc-header display/Display.h app/{Dashboard,Control,Network,Setup}.swift mic/{App,Audio,Link}.swift "build/display-$arch.o" -framework IOKit -o "build/roam-$arch"
+  swiftc -swift-version 5 -O -target "$target" -import-objc-header display/Display.h app/{Dashboard,Control,Network,Setup,Driver}.swift mic/{App,Audio,Link}.swift "build/display-$arch.o" -framework IOKit -o "build/roam-$arch"
 done
 lipo -create build/roam-{arm64,x86_64} -output "$app/Contents/MacOS/StudioRoam"
 codesign --force --sign "${SIGN_IDENTITY:--}" --options runtime --entitlements app/Roam.entitlements "$app"
