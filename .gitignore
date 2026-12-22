@@ -1,0 +1,14 @@
+.DS_Store
+._*
+build/
+*.app/
+*.key
+*.pem
+*.shortcut
+*.inetloc
+*.log
+*.zip
+*.plist
+__pycache__/
+.env*
+local.json

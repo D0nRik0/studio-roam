@@ -1,0 +1,33 @@
+set -eu
+umask 077
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+host=__HOST__
+dir=$(mktemp -d /private/tmp/studio-login.XXXXXXXX)
+trap 'rm -f "$dir/ask" "$dir/hosts" "$dir/cancel"; rmdir "$dir"' EXIT
+cat > "$dir/hosts" <<'HOSTS'
+__KNOWN_HOST__
+HOSTS
+cat > "$dir/ask" <<'ASK'
+#!/bin/sh
+case "$1" in *[Pp]assword*) ;; *) exit 1;; esac
+/usr/bin/osascript -e 'text returned of (display dialog "Enter the Mac Studio login password for __USER__ to unlock FileVault. Screen Sharing may ask again." default answer "" with hidden answer buttons {"Cancel","Unlock"} default button "Unlock" cancel button "Cancel" with title "Studio Login")' || { touch "${0%/*}/cancel"; exit 1; }
+ASK
+chmod 700 "$dir/ask"
+ready() { nc -G 2 -z "$host" "$1" >/dev/null 2>&1; }
+started=$SECONDS
+attempted=0
+while (( SECONDS - started < 120 )); do
+  if ready 5900; then
+    open -a 'Screen Sharing' "vnc://$host"
+    exit 0
+  fi
+  if (( attempted == 0 )) && ready 22; then
+    attempted=1
+    SSH_ASKPASS_REQUIRE=force SSH_ASKPASS="$dir/ask" DISPLAY=:0 ssh -F /dev/null -T -n -o ConnectTimeout=10 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$dir/hosts" -o GlobalKnownHostsFile=/dev/null -o HostKeyAlgorithms=ssh-ed25519 -o PreferredAuthentications=password,keyboard-interactive -o NumberOfPasswordPrompts=1 "__USER__@$host" true >/dev/null 2>&1 || true
+    if [[ -f "$dir/cancel" ]]; then exit 0; fi
+    started=$SECONDS
+  fi
+  sleep 3
+done
+echo 'Studio Screen Sharing is unavailable. Check the home network and the Studio’s startup state. If no unlock dialog appeared, verify the SSH host identity before retrying.' >&2
+exit 1
