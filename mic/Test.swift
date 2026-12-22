@@ -29,6 +29,7 @@ import Foundation
         allowed: allowed, connected: connected, live: live, checking: checking)
     }
     precondition(step(true, false) == .driver && step(true, true, false) == .input)
+    precondition(step(true, true, true, true, true, false) == .permission)
     precondition(step(true, true, true, false) == .receiver)
     precondition(step(true, true, true, true, true, true, false) == .invite)
     precondition(step(false, false, false, false, false) == .accept)

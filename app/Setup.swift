@@ -50,6 +50,7 @@ enum MicStep: Equatable {
       if !driver { return .driver }
       if !selected { return .input }
       if !active { return .receiver }
+      if !allowed { return .permission }
       if !connected { return .invite }
     } else {
       if !paired { return .accept }

@@ -14,6 +14,7 @@ var studio: Bool { prefs.string(forKey: "role") == "studio" }
   @Published var pads: [String] = []
   @Published var fetchingDriver = false
   @Published var driverNote = ""
+  @Published var previousMic: URL?
   @Published var installed = false
   @Published var selected = false
   @Published var busy = false
@@ -39,16 +40,19 @@ var studio: Bool { prefs.string(forKey: "role") == "studio" }
   @Published var signal = 0.0
   @Published var result = ""
   @Published var connected = false
+  @Published var authorized = false
   @Published var denied = false
   @Published var copied = false
   var checkTick = 0.0
   var step: MicStep {
     .next(
       desktop: studio, driver: installed, selected: selected, active: active, paired: key != nil,
-      allowed: !denied, connected: connected, live: streaming, checking: seconds > 0)
+      allowed: studio ? authorized : !denied, connected: connected, live: streaming,
+      checking: seconds > 0)
   }
   func startCheck() {
-    guard studio, active, link.ready, !streaming, !check.running, selected, !legacyMic else {
+    guard studio, authorized, active, link.ready, !streaming, !check.running, selected, !legacyMic
+    else {
       return
     }
     check.start(now: link.now)
@@ -257,6 +261,12 @@ var studio: Bool { prefs.string(forKey: "role") == "studio" }
         show("Waiting for paired MacBook")
         return
       }
+      guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
+        if streaming || check.running { stopAudio() }
+        link.send(Data([0]))
+        show("Allow access to the virtual microphone")
+        return
+      }
       let wanted = demand(id, includeDictation: dictationUntil > link.now)
       if check.running {
         if wanted {
@@ -272,14 +282,11 @@ var studio: Bool { prefs.string(forKey: "role") == "studio" }
         }
       }
       if wanted && !streaming {
-        do {
-          try player.start(id)
-          streaming = true
-        } catch {
-          stopAudio()
-          link.send(Data([0]))
-          show("Audio output error — check BlackHole")
-          return
+        streaming = true
+        player.start(id) { [weak self] in
+          self?.stopAudio()
+          self?.link.send(Data([0]))
+          self?.show("Audio output error — check BlackHole")
         }
       } else if !wanted && streaming {
         stopAudio()
@@ -313,12 +320,8 @@ var studio: Bool { prefs.string(forKey: "role") == "studio" }
         return
       }
       guard streaming, data.count > 1 else { return }
-      do {
-        try player.play(data)
-        remoteLive = true
-      } catch {
-        stopAudio()
-        link.drop()
+      player.play(data) { [weak self] ok in
+        if ok { self?.remoteLive = true } else { self?.link.drop() }
       }
     } else {
       guard active, data == Data([1]) else {

@@ -76,6 +76,10 @@ func route(_ q: AudioQueueRef, _ id: UInt32) throws {
   }
 }
 enum BridgeError: Error { case noDevice }
+private struct QueueHandle: @unchecked Sendable {
+  let value: AudioQueueRef
+  func dispose() { AudioQueueDispose(value, true) }
+}
 final class Capture {
   var queue: AudioQueueRef?
   func start(_ id: UInt32, send: @escaping (Data) -> Void) throws {
@@ -99,12 +103,55 @@ final class Capture {
   func stop() {
     if let q = queue {
       queue = nil
-      AudioQueueDispose(q, true)
+      let handle = QueueHandle(value: q)
+      DispatchQueue.global(qos: .userInitiated).async { handle.dispose() }
     }
   }
   deinit { stop() }
 }
+// Core Audio can block during device startup or teardown. Keep network heartbeats
+// responsive and bound pending audio to eight frames, even if the driver stalls.
 final class Player {
+  private let worker = DispatchQueue(label: "StudioRoam.output", qos: .userInitiated)
+  private let slots = DispatchSemaphore(value: 8)
+  private var output: AudioOutput?
+  private var session: UUID?
+
+  func start(_ id: UInt32, onError: @escaping () -> Void) {
+    stop()
+    let token = UUID()
+    session = token
+    let out = AudioOutput()
+    output = out
+    worker.async {
+      do { try out.start(id) } catch {
+        DispatchQueue.main.async { if self.session == token { onError() } }
+      }
+    }
+  }
+  func play(_ data: Data, completion: @escaping (Bool) -> Void) {
+    guard let out = output, let token = session, slots.wait(timeout: .now()) == .success else {
+      return
+    }
+    worker.async {
+      defer { self.slots.signal() }
+      let ok = (try? out.play(data)) != nil
+      DispatchQueue.main.async { if self.session == token { completion(ok) } }
+    }
+  }
+  func stop() {
+    session = nil
+    if let out = output {
+      output = nil
+      worker.async { out.stop() }
+    }
+  }
+}
+
+private final class AudioOutput {
+  private let callbacks = DispatchQueue(label: "StudioRoam.buffers")
+  private let lock = NSLock()
+
   var queue: AudioQueueRef?
   var free = [AudioQueueBufferRef]()
   var playing = false
@@ -112,8 +159,9 @@ final class Player {
     stop()
     var fmt = pcm(48000)
     try check(
-      AudioQueueNewOutputWithDispatchQueue(&queue, &fmt, 0, .main) { [weak self] q, b in
-        if self?.queue == q { self?.free.append(b) }
+      AudioQueueNewOutputWithDispatchQueue(&queue, &fmt, 0, callbacks) { [weak self] _, b in
+        guard let self else { return }
+        self.lock.withLock { self.free.append(b) }
       })
     guard let q = queue else { throw BridgeError.noDevice }
     try route(q, id)
@@ -125,12 +173,12 @@ final class Player {
   }
   func play(_ data: Data) throws {
     guard let q = queue, !data.isEmpty, data.count <= 8192, data.count % 2 == 0,
-      let b = free.popLast()
+      let b = lock.withLock({ free.popLast() })
     else { return }
     data.copyBytes(to: b.pointee.mAudioData.assumingMemoryBound(to: UInt8.self), count: data.count)
     b.pointee.mAudioDataByteSize = UInt32(data.count)
     try check(AudioQueueEnqueueBuffer(q, b, 0, nil))
-    if !playing && free.count <= 5 {
+    if !playing && lock.withLock({ free.count <= 5 }) {
       try check(AudioQueueStart(q, nil))
       playing = true
     }
@@ -140,7 +188,7 @@ final class Player {
       queue = nil
       AudioQueueDispose(q, true)
     }
-    free = []
+    lock.withLock { free = [] }
     playing = false
   }
   deinit { stop() }

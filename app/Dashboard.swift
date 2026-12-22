@@ -44,6 +44,12 @@ struct Dashboard: View {
         "On the desktop Mac, click Copy invite. Come back here and paste it using Universal Clipboard."
       )
     case .permission:
+      if desktop && !model.denied {
+        return (
+          "mic", "Allow the virtual microphone",
+          "macOS needs microphone permission for BlackHole on this Mac. The companion sends sound only when requested."
+        )
+      }
       return (
         "lock", "Allow microphone access",
         "Turn on Studio Roam in Privacy & Security → Microphone. Reopen the app if macOS asks."
@@ -99,8 +105,14 @@ struct Dashboard: View {
         model.key == nil)
     case .accept: Button("Paste invite") { model.pasteInvite() }
     case .permission:
-      Button("Open microphone settings") {
-        open("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
+      if desktop && !model.denied {
+        Button(model.asked ? "Waiting for permission…" : "Allow microphone access") {
+          model.authorizeDesktopAudio()
+        }.disabled(model.asked)
+      } else {
+        Button("Open microphone settings") {
+          open("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
+        }
       }
     case .ready:
       if desktop {
@@ -138,7 +150,17 @@ struct Dashboard: View {
             systemImage: "info.circle"
           ).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
-        micAction.buttonStyle(.borderedProminent).controlSize(.large)
+        if model.earlierMic != nil && model.previousMic == nil
+          && [.ready, .arm].contains(model.step)
+        {
+          Button("Pause previous mic for a test") { model.pauseOldMic() }.buttonStyle(
+            .borderedProminent)
+        } else {
+          micAction.buttonStyle(.borderedProminent).controlSize(.large)
+        }
+        if model.previousMic != nil {
+          Button("Restore previous mic") { model.restoreOldMic() }.disabled(model.asked)
+        }
         if desktop && model.step == .driver {
           Button("Just using an iPad? Set up your display") { section = 1 }.buttonStyle(.link)
         }
@@ -289,6 +311,11 @@ struct Dashboard: View {
           }
         }.foregroundStyle(.white).padding(.horizontal, 22).padding(.top, 16)
       }.frame(height: 112)
+      if model.fromImage && !model.streaming && model.seconds == 0 {
+        Button("Install on this Mac") { model.installCopy() }
+          .buttonStyle(.borderedProminent).controlSize(.large).padding(.top, 12).disabled(
+            model.busy)
+      }
       if model.role.isEmpty {
         VStack(alignment: .leading, spacing: 16) {
           Text("Which Mac is this?").font(.title.bold())
@@ -341,12 +368,12 @@ struct Dashboard: View {
       Divider()
       HStack {
         if model.role.isEmpty {
-          Text("Version 0.4 · Preview").foregroundStyle(.secondary)
+          Text("Version 0.4.2 · Preview").foregroundStyle(.secondary)
         } else {
           Toggle(
             "Open at login", isOn: Binding(get: { model.autoLogin }, set: { _ in model.atLogin() }))
           Button("Change role") { model.choose("") }.disabled(
-            model.busy || model.asked || model.fetchingDriver)
+            model.busy || model.asked || model.fetchingDriver || model.previousMic != nil)
         }
         Spacer()
         Button("Guide") { open("https://github.com/D0nRik0/studio-roam#readme") }

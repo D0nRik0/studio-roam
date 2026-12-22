@@ -105,9 +105,20 @@ extension Bridge {
       }
     }
   }
+  func authorizeDesktopAudio() {
+    guard studio, installed, !asked else { return }
+    asked = true
+    AVCaptureDevice.requestAccess(for: .audio) { [weak self] _ in
+      DispatchQueue.main.async {
+        self?.asked = false
+        self?.refresh()
+      }
+    }
+  }
   func refresh() {
     guard !role.isEmpty else { return }
     let permission = AVCaptureDevice.authorizationStatus(for: .audio)
+    if authorized != (permission == .authorized) { authorized = permission == .authorized }
     let blocked = permission == .denied || permission == .restricted
     if denied != blocked { denied = blocked }
     let found = discovery.hosts
@@ -269,4 +280,72 @@ extension Bridge {
       hint = "Waiting for the desktop. Allow up to two minutes."
     } catch { hint = error.localizedDescription }
   }
+}
+
+extension Bridge {
+  var fromImage: Bool {
+    let url = Bundle.main.bundleURL
+    return url.path.hasPrefix("/Volumes/") || url.path.contains("/AppTranslocation/")
+  }
+  @MainActor func installCopy() {
+    let fm = FileManager.default
+    let folder = fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications")
+    let target = folder.appendingPathComponent("Studio Roam.app")
+    guard fromImage, !busy, !streaming, !check.running, !roamCompanion() else { return }
+    guard !fm.fileExists(atPath: target.path) else {
+      alert(
+        "Studio Roam is already installed",
+        "Quit and open the copy in your Applications folder. To upgrade, replace it in Finder first."
+      )
+      return
+    }
+    do {
+      try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+      try fm.copyItem(at: Bundle.main.bundleURL, to: target)
+      let config = NSWorkspace.OpenConfiguration()
+      config.createsNewApplicationInstance = true
+      busy = true
+      Task { @MainActor in
+        defer { busy = false }
+        if let app = try? await NSWorkspace.shared.openApplication(
+          at: target, configuration: config),
+          app.processIdentifier != ProcessInfo.processInfo.processIdentifier
+        {
+          quit()
+        } else {
+          alert(
+            "Copied to Applications", "Quit and open Studio Roam in your home Applications folder.")
+        }
+      }
+    } catch { alert("Couldn’t install Studio Roam", error.localizedDescription) }
+  }
+
+  var earlierMic: NSRunningApplication? {
+    let roleID = studio ? "receiver" : "sender"
+    return NSWorkspace.shared.runningApplications.first {
+      $0.bundleIdentifier == "local.friday.voice." + roleID
+        && $0.executableURL?.lastPathComponent == "FridayMic"
+    }
+  }
+  func pauseOldMic() {
+    guard !streaming, !check.running, let app = earlierMic, let url = app.bundleURL else { return }
+    if app.terminate() {
+      previousMic = url
+      hint = "Previous mic paused. Restore it here or quit Studio Roam when finished."
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.objectWillChange.send() }
+    } else {
+      hint = "Quit the previous mic app before continuing."
+    }
+  }
+  func restoreOldMic() {
+    guard let url = previousMic else { return }
+    disarm()
+    if NSWorkspace.shared.open(url) {
+      previousMic = nil
+      hint = "Previous mic reopened. Studio Roam audio is off."
+    } else {
+      hint = "Reopen the previous mic app in Applications."
+    }
+  }
+  func applicationWillTerminate(_ notification: Notification) { restoreOldMic() }
 }
