@@ -4,7 +4,7 @@ cd "$(dirname "$0")"
 bash -n Setup.command
 /bin/zsh -n login/connect.zsh.in
 mkdir -p build
-swiftc -swift-version 5 app/Network.swift mic/Link.swift mic/Test.swift -o build/LinkTest
+swiftc -swift-version 5 app/Network.swift app/Setup.swift mic/Link.swift mic/Test.swift -o build/LinkTest
 build/LinkTest
 ./script/build_and_run.sh "${1:---build}"
 app="build/Studio Roam.app"

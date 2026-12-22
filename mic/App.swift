@@ -5,7 +5,7 @@ import ServiceManagement
 import SwiftUI
 
 var studio: Bool { prefs.string(forKey: "role") == "studio" }
-@main final class Bridge: NSObject, NSApplicationDelegate, ObservableObject {
+@main final class Bridge: NSObject, NSApplicationDelegate, NSWindowDelegate, ObservableObject {
   @Published var role = prefs.string(forKey: "role") ?? ""
   @Published var micState = "Off"
   @Published var micDetail = "Select a role"
@@ -32,6 +32,45 @@ var studio: Bool { prefs.string(forKey: "role") == "studio" }
           $0.bundleIdentifier ?? "")
     }
   }
+  var check = SoundCheck()
+  @Published var seconds = 0
+  @Published var signal = 0.0
+  @Published var result = ""
+  @Published var connected = false
+  @Published var denied = false
+  @Published var copied = false
+  var checkTick = 0.0
+  var step: MicStep {
+    .next(
+      desktop: studio, driver: installed, selected: selected, active: active, paired: key != nil,
+      allowed: !denied, connected: connected, live: streaming, checking: seconds > 0)
+  }
+  func startCheck() {
+    guard studio, active, link.ready, !streaming, !check.running, selected, !legacyMic else {
+      return
+    }
+    check.start(now: link.now)
+    seconds = 10
+    signal = 0
+    result = ""
+    hint = ""
+    tick()
+  }
+  func finishCheck(_ reason: String? = nil) {
+    guard check.running else { return }
+    check.stop()
+    seconds = 0
+    signal = 0
+    result =
+      reason
+      ?? (check.detected
+        ? "Sound received. Try dictating in your favorite app."
+        : check.frames == 0
+          ? "No audio arrived. Check the companion’s microphone permission."
+          : "Audio arrived, but it was quiet. Move closer and try again.")
+    link.send(Data([0]))
+    show("Paired · Waiting for a microphone request")
+  }
   let link = Link(studio)
   let capture = Capture(), player = Player()
   let menu = NSMenu()
@@ -47,7 +86,10 @@ var studio: Bool { prefs.string(forKey: "role") == "studio" }
   }
   var item: NSStatusItem!
   var key: Data?
-  var active = false, streaming = false, asked = false, remoteLive = false
+  @Published var active = false
+  @Published var streaming = false
+  @Published var asked = false
+  var remoteLive = false
   var deviceID: UInt32?
   var retry = 0.0
   var currentIP: String?
@@ -128,13 +170,20 @@ var studio: Bool { prefs.string(forKey: "role") == "studio" }
     }
   }
   func show(_ text: String) {
+    if connected != link.ready { connected = link.ready }
+    if link.ready && copied {
+      copied = false
+      hint = ""
+    }
     let label =
-      streaming
-      ? (studio && !remoteLive ? "Connecting…" : "🔴 Live")
-      : (active ? (link.ready ? "Ready" : "Waiting") : "Off")
+      check.running
+      ? "Testing"
+      : streaming
+        ? (studio && !remoteLive ? "Connecting…" : "🔴 Live")
+        : (active ? (link.ready ? "Ready" : "Waiting") : "Off")
     if micState != label { micState = label }
     if micDetail != text { micDetail = text }
-    let title = streaming ? " 🔴 Live" : ""
+    let title = streaming || check.running ? " 🔴 Live" : ""
     if item.button?.title != title { item.button?.title = title }
     if status.title != text {
       status.title = text
@@ -145,7 +194,8 @@ var studio: Bool { prefs.string(forKey: "role") == "studio" }
       active ? "Disarm and disconnect" : (studio ? "Enable receiver" : "Arm automatic mic")
   }
   func stopAudio() {
-    streaming = false
+    finishCheck("Mic check interrupted. Reconnect and try again.")
+    if streaming { streaming = false }
     remoteLive = false
     capture.stop()
     player.stop()
@@ -155,7 +205,7 @@ var studio: Bool { prefs.string(forKey: "role") == "studio" }
     link.poll()
     if studio {
       if !active || !link.ready { dictationUntil = 0 }
-      dictate.isEnabled = active && link.ready
+      dictate.isEnabled = active && link.ready && !check.running
       dictate.title =
         dictationUntil > link.now
         ? "Stop Apple Dictation access" : "Allow Apple Dictation for 60 seconds"
@@ -206,6 +256,19 @@ var studio: Bool { prefs.string(forKey: "role") == "studio" }
         return
       }
       let wanted = demand(id, includeDictation: dictationUntil > link.now)
+      if check.running {
+        if wanted {
+          finishCheck("Another app is using the microphone.")
+        } else if let end = check.deadline, link.now < end {
+          let remaining = Int(ceil(end - link.now))
+          if seconds != remaining { seconds = remaining }
+          link.send(Data([1]))
+          show("Mic check in progress")
+          return
+        } else {
+          finishCheck()
+        }
+      }
       if wanted && !streaming {
         do {
           try player.start(id)
@@ -238,6 +301,15 @@ var studio: Bool { prefs.string(forKey: "role") == "studio" }
   }
   func receive(_ data: Data) {
     if studio {
+      if check.running {
+        guard data.count > 1 else { return }
+        check.inspect(data, now: link.now)
+        if link.now - checkTick > 0.045 {
+          signal = check.level
+          checkTick = link.now
+        }
+        return
+      }
       guard streaming, data.count > 1 else { return }
       do {
         try player.play(data)
@@ -310,10 +382,10 @@ var studio: Bool { prefs.string(forKey: "role") == "studio" }
       return
     }
     let a = NSAlert()
-    a.messageText = "Arm the MacBook microphone?"
+    a.messageText = "Enable the companion microphone?"
     a.informativeText =
       "Any app using BlackHole 2ch on your paired Studio can activate this microphone, even while muted. A red Live indicator appears during transmission. Disarm here to stop. Arming is remembered on relaunch."
-    a.addButton(withTitle: "Arm")
+    a.addButton(withTitle: "Enable")
     a.addButton(withTitle: "Cancel")
     guard a.runModal() == .alertFirstButtonReturn else { return }
     asked = true
@@ -340,6 +412,9 @@ var studio: Bool { prefs.string(forKey: "role") == "studio" }
     a.addButton(withTitle: "Reset")
     a.addButton(withTitle: "Cancel")
     if a.runModal() == .alertFirstButtonReturn {
+      copied = false
+      result = ""
+      hint = ""
       disarm()
       do {
         try save(Data((0..<24).map { _ in UInt8.random(in: 0...255) }))
@@ -354,10 +429,7 @@ var studio: Bool { prefs.string(forKey: "role") == "studio" }
       alert("Input unavailable", "Install BlackHole 2ch on the Studio and reopen the receiver.")
       return
     }
-    alert(
-      "Default input changed",
-      "Apps using the system microphone can now request MacBook audio. Keep your speakers as the output."
-    )
+    refresh()
   }
   @objc func atLogin() {
     do {
@@ -373,6 +445,7 @@ var studio: Bool { prefs.string(forKey: "role") == "studio" }
       }
     } catch { alert("Login item", error.localizedDescription) }
   }
+  func windowWillClose(_ notification: Notification) { finishCheck("Mic check stopped.") }
   @objc func quit() {
     if roamCompanion() {
       let a = NSAlert()

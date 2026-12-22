@@ -10,6 +10,242 @@ struct Dashboard: View {
   @AppStorage("tailMode") var vpn = false
   @State var target = ""
   var desktop: Bool { model.role == "studio" }
+  @State private var section = 0
+  @State private var advanced = false
+  @State private var manual = false
+  private var prompt: (String, String, String) {
+    switch model.step {
+    case .driver:
+      return (
+        "waveform", "Add the audio driver",
+        "Install BlackHole 2ch on this Mac once. We’ll detect it automatically. Leave your speakers as the output."
+      )
+    case .input:
+      return (
+        "mic", "Choose your input",
+        "Set BlackHole 2ch as the default microphone so your apps can hear the companion Mac."
+      )
+    case .receiver:
+      return ("power", "Start receiving audio", "Enable the receiver on this Mac before pairing.")
+    case .invite:
+      if model.copied {
+        return (
+          "laptopcomputer", "Continue on your MacBook",
+          "Open Studio Roam there. Choose Companion Mac, paste the invite and enable the mic. This screen updates when you connect."
+        )
+      }
+      return (
+        "link", "Connect your MacBook",
+        "Copy a private invite, then open Studio Roam on the companion Mac. Only share the invite with your own Mac."
+      )
+    case .accept:
+      return (
+        "doc.on.clipboard", "Bring your Macs together",
+        "On the desktop Mac, click Copy invite. Come back here and paste it using Universal Clipboard."
+      )
+    case .permission:
+      return (
+        "lock", "Allow microphone access",
+        "Turn on Studio Roam in Privacy & Security → Microphone. Reopen the app if macOS asks."
+      )
+    case .arm:
+      return (
+        "mic", "Enable your microphone",
+        "Your mic will activate when an app on the desktop opens its input. Some apps keep it open even while muted."
+      )
+    case .waiting:
+      return (
+        "antenna.radiowaves.left.and.right", "Looking for your desktop",
+        "Keep both Macs awake on the same network. Check that the desktop receiver is enabled."
+      )
+    case .ready:
+      return desktop
+        ? (
+          "checkmark.circle.fill", "Your mic is ready",
+          "Start a quick check and speak near your MacBook. The check measures incoming sound without saving a recording."
+        )
+        : (
+          "checkmark.circle.fill", "Ready when you are",
+          "Try the mic check on your desktop. Your microphone is off until the desktop requests it."
+        )
+    case .checking:
+      return (
+        "waveform", "Speak near your MacBook",
+        "Watch the meter move. The check stops automatically."
+      )
+    case .live:
+      return (
+        "mic.fill", desktop ? "Receiving live audio" : "Your microphone is live",
+        "Close the recording app on the desktop or turn off sharing here."
+      )
+    }
+  }
+  @ViewBuilder private var micAction: some View {
+    switch model.step {
+    case .driver: Button("Get BlackHole 2ch ↗") { open("https://existential.audio/blackhole/") }
+    case .input: Button("Use BlackHole 2ch") { model.selectMic() }
+    case .receiver, .arm:
+      Button(desktop ? "Enable receiver" : "Enable microphone") { model.toggle() }.disabled(
+        model.asked)
+    case .invite:
+      Button(model.copied ? "Copy again" : "Copy invite") { model.copyInvite() }.disabled(
+        model.key == nil)
+    case .accept: Button("Paste invite") { model.pasteInvite() }
+    case .permission:
+      Button("Open microphone settings") {
+        open("x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
+      }
+    case .ready:
+      if desktop {
+        Button("Test mic · 10 seconds") { model.startCheck() }.disabled(model.legacyMic)
+      } else {
+        Button("Turn off mic") { model.disarm() }
+      }
+    case .checking: Button("Stop check · \(model.seconds)s") { model.finishCheck() }
+    case .live, .waiting: Button(desktop ? "Disable receiver" : "Turn off mic") { model.disarm() }
+    }
+  }
+  private var microphone: some View {
+    VStack(spacing: 14) {
+      VStack(spacing: 12) {
+        Image(systemName: prompt.0).font(.system(size: 30, weight: .medium)).foregroundStyle(
+          model.step == .live ? Color.red : Color.cyan
+        ).frame(width: 62, height: 62).background(.cyan.opacity(0.1), in: Circle())
+        Text(prompt.1).font(.system(size: 21, weight: .semibold, design: .rounded))
+        Text(prompt.2).foregroundStyle(.secondary).multilineTextAlignment(.center).fixedSize(
+          horizontal: false, vertical: true
+        ).frame(maxWidth: 380)
+        if model.seconds > 0 {
+          HStack(spacing: 3) {
+            ForEach(0..<32, id: \.self) { i in
+              Capsule().fill(
+                Double(i) < model.signal * 32 ? Color.mint : Color.secondary.opacity(0.2)
+              ).frame(width: 6, height: 18)
+            }
+          }.accessibilityElement(children: .ignore).accessibilityLabel("Incoming audio")
+            .accessibilityValue("\(Int(model.signal*100)) percent")
+        }
+        if model.legacyMic {
+          Label(
+            "Quit the older mic helpers on both Macs before switching audio.",
+            systemImage: "info.circle"
+          ).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        micAction.buttonStyle(.borderedProminent).controlSize(.large)
+        if desktop && model.step == .driver {
+          Button("Just using an iPad? Set up your display") { section = 1 }.buttonStyle(.link)
+        }
+        if model.step == .ready && !model.result.isEmpty {
+          Text(model.result).font(.callout).multilineTextAlignment(.center).fixedSize(
+            horizontal: false, vertical: true)
+        }
+        if model.step == .ready && desktop {
+          Button(
+            model.dictationUntil > model.link.now
+              ? "Stop Apple Dictation" : "Allow Apple Dictation for 60 seconds"
+          ) {
+            model.toggleDictation()
+            model.objectWillChange.send()
+          }.buttonStyle(.link)
+        }
+      }.padding(20).frame(maxWidth: .infinity).background(
+        Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 18))
+      DisclosureGroup("Connection options", isExpanded: $advanced) {
+        VStack(alignment: .leading, spacing: 10) {
+          Text(model.micDetail).foregroundStyle(.secondary)
+          Picker("Network", selection: Binding(get: { vpn }, set: { model.setRoute($0) })) {
+            Text("Local").tag(false)
+            Text("Tailscale").tag(true)
+          }.pickerStyle(.segmented).disabled(model.seconds > 0)
+          if vpn {
+            Text("Select Tailscale on both Macs. For FileVault unlock, use Local.").font(.caption)
+          }
+          HStack {
+            if desktop {
+              Button("Copy invite") { model.copyInvite() }
+              Button("Reset pairing…") { model.reset() }
+            } else {
+              Button("Paste invite") { model.pasteInvite() }.disabled(model.asked)
+            }
+            if model.active {
+              Button(desktop ? "Disable receiver" : "Turn off mic") { model.disarm() }
+            }
+          }
+          if model.step == .invite || model.step == .accept {
+            Text(
+              "Minimize the shared desktop first. Use each Mac’s own Studio Roam window. Only transfer the invite privately."
+            ).font(.callout).foregroundStyle(.secondary)
+          }
+        }.padding(.top, 10)
+      }.padding(.horizontal, 8)
+    }
+  }
+  private var tabletControls: some View {
+    panel("ipad.landscape", "Use your iPad as a display") {
+      Text(
+        "Unlock your iPad, connect it by USB and tap Trust if asked. Select its name to connect after login."
+      ).foregroundStyle(.secondary)
+      Label(model.padState, systemImage: "cable.connector").font(.callout)
+      HStack {
+        Menu(tablet.isEmpty ? "Select iPad" : tablet) {
+          if model.pads.isEmpty { Text("No iPads found") }
+          ForEach(model.pads, id: \.self) { name in Button(name) { model.usePad(name) } }
+        }.frame(maxWidth: 180).disabled(model.legacyDisplay)
+        Button("Connect") { model.usePad(tablet) }.disabled(tablet.isEmpty || model.legacyDisplay)
+        Spacer()
+        Toggle("Auto", isOn: $auto).toggleStyle(.switch).disabled(
+          tablet.isEmpty || model.legacyDisplay)
+      }
+      Divider()
+      Text(
+        "Keep another way to see your desktop during the first test. This feature changes display mirroring."
+      ).font(.callout).foregroundStyle(.secondary)
+      Button("Open Displays") {
+        open("x-apple.systempreferences:com.apple.Displays-Settings.extension")
+      }
+    }
+  }
+  private var remoteControls: some View {
+    VStack(spacing: 14) {
+      panel("rectangle.connected.to.line.below", "Control another Mac") {
+        if !desktop && !host.isEmpty {
+          Text(host).foregroundStyle(.secondary)
+          Button(model.busy ? "Connecting…" : "Open desktop") { model.connect() }.disabled(
+            model.busy
+          ).controlSize(.large).buttonStyle(.borderedProminent)
+        }
+        Text("Turn on Screen Sharing on the Mac you want to control. Then select it below.")
+          .foregroundStyle(.secondary)
+        ForEach(model.nearby, id: \.self) { name in
+          Button {
+            model.share(name)
+          } label: {
+            HStack {
+              Image(systemName: "desktopcomputer")
+              Text(name)
+              Spacer()
+              Image(systemName: "chevron.right")
+            }
+          }.buttonStyle(.bordered)
+        }
+        if model.nearby.isEmpty { Text("Looking for nearby Macs…").font(.callout) }
+        DisclosureGroup("Enter an address", isExpanded: $manual) {
+          HStack {
+            TextField("Mac name.local or private IP", text: $target).textFieldStyle(.roundedBorder)
+            Button("Connect") { model.share(target) }.disabled(!validHost(target))
+          }
+        }
+        Button("Sharing settings on this Mac") {
+          open("x-apple.systempreferences:com.apple.Sharing-Settings.extension")
+        }
+      }
+      panel("cursorarrow", "Choppy pointer?") {
+        Text("Restart Universal Control. The shared keyboard and pointer will pause briefly.")
+          .foregroundStyle(.secondary)
+        Button("Refresh pointer") { model.refreshPointer() }
+      }
+    }
+  }
   var body: some View {
     VStack(spacing: 0) {
       ZStack(alignment: .leading) {
@@ -39,7 +275,7 @@ struct Dashboard: View {
             ).foregroundStyle(.white.opacity(0.8))
           }
           Spacer()
-          if !model.role.isEmpty {
+          if !model.role.isEmpty && (section == 0 || model.streaming || model.seconds > 0) {
             Text(model.micState).fontWeight(.semibold).padding(.horizontal, 12).padding(
               .vertical, 7
             ).background(.white.opacity(0.16), in: Capsule())
@@ -50,7 +286,7 @@ struct Dashboard: View {
         VStack(alignment: .leading, spacing: 16) {
           Text("Which Mac is this?").font(.title.bold())
           Text(
-            "Open Studio Roam on both Macs. Start with the desktop, then bring your MacBook beside it."
+            "Start on the Mac you want to work on. For an iPad display alone, choose Desktop Mac."
           ).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
           choice(
             "desktopcomputer", "Desktop Mac",
@@ -62,125 +298,43 @@ struct Dashboard: View {
             .foregroundStyle(.secondary).padding(.top, 8)
         }.padding(30).frame(maxHeight: .infinity, alignment: .center)
       } else {
+        Picker("Feature", selection: $section) {
+          Text("Microphone").tag(0)
+          if desktop { Text("iPad display").tag(1) }
+          Text("Remote control").tag(2)
+        }.labelsHidden().pickerStyle(.segmented).controlSize(.large).padding(.horizontal, 20)
+          .padding(.top, 16)
         ScrollView {
           VStack(spacing: 12) {
             if !model.hint.isEmpty {
-              Text(model.hint).font(.callout).frame(maxWidth: .infinity, alignment: .leading)
-                .fixedSize(horizontal: false, vertical: true).padding(10).background(
-                  ocean.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
-            }
-            panel("link", "Pair your Macs") {
-              Text(
-                desktop
-                  ? "Copy a private invite here, then paste it on your companion Mac. Keep the invite secret."
-                  : host.isEmpty
-                    ? "On your desktop Mac, click Copy invite. Paste it here using Universal Clipboard."
-                    : host
-              ).foregroundStyle(.secondary)
               HStack {
-                Button(desktop ? "Copy invite" : "Paste invite") {
-                  if desktop { model.copyInvite() } else { model.pasteInvite() }
-                }.buttonStyle(.borderedProminent)
-                if desktop { Button("Reset pairing…") { model.reset() } }
+                Text(model.hint).font(.callout).fixedSize(horizontal: false, vertical: true)
                 Spacer()
-                Picker("Route", selection: Binding(get: { vpn }, set: { model.setRoute($0) })) {
-                  Text("Local").tag(false)
-                  Text("Tailscale").tag(true)
-                }.labelsHidden().pickerStyle(.segmented).frame(width: 156)
+                Button {
+                  model.hint = ""
+                } label: {
+                  Image(systemName: "xmark.circle.fill")
+                }.buttonStyle(.plain).accessibilityLabel("Dismiss")
               }
-              if vpn {
-                Text("Use Tailscale on both Macs. FileVault unlock requires the local network.")
-                  .font(.caption).foregroundStyle(.secondary)
-              }
+              .padding(10).background(ocean.opacity(0.09), in: RoundedRectangle(cornerRadius: 10))
             }
-            panel("mic", "Microphone") {
-              Text(model.micDetail).foregroundStyle(.secondary)
-              if model.legacyMic {
-                Text(
-                  "Previous mic helper detected. Quit both older mic helpers before switching audio."
-                ).font(.caption).foregroundStyle(.orange)
-              }
-              HStack {
-                if desktop && !model.installed {
-                  Button("Get BlackHole 2ch") { open("https://existential.audio/blackhole/") }
-                } else if desktop && !model.selected {
-                  Button("Set default input") {
-                    model.selectMic()
-                    model.refresh()
-                  }
-                }
-                Button(
-                  model.active
-                    ? (desktop ? "Disable receiver" : "Disarm mic")
-                    : (desktop ? "Enable receiver" : "Arm automatic mic")
-                ) {
-                  model.toggle()
-                  model.objectWillChange.send()
-                }.disabled(model.key == nil || model.asked)
-                if desktop && model.link.ready {
-                  Button(
-                    model.dictationUntil > model.link.now ? "Stop dictation" : "Dictation · 60s"
-                  ) {
-                    model.toggleDictation()
-                    model.objectWillChange.send()
-                  }
-                }
-              }
-              if !desktop {
-                Text(
-                  "While armed, any app holding the desktop input open can activate this mic, even when muted."
-                ).font(.caption).foregroundStyle(.secondary)
-              }
-            }
-            if desktop {
-              panel("ipad.landscape", "iPad display") {
-                Text(model.padState).foregroundStyle(.secondary)
-                HStack {
-                  Menu(tablet.isEmpty ? "Select iPad" : tablet) {
-                    if model.pads.isEmpty { Text("Unlock your iPad and connect USB") }
-                    ForEach(model.pads, id: \.self) { name in Button(name) { model.usePad(name) } }
-                  }.frame(maxWidth: 180).disabled(model.legacyDisplay)
-                  Button("Connect") { model.usePad(tablet) }.disabled(
-                    tablet.isEmpty || model.legacyDisplay)
-                  Spacer()
-                  Toggle("Auto", isOn: $auto).toggleStyle(.switch).disabled(
-                    tablet.isEmpty || model.legacyDisplay)
-                }
-                Text(
-                  "Connect can change display mirroring. Keep a backup display available during setup."
-                ).font(.caption).foregroundStyle(.secondary)
-              }
-            }
-            panel("rectangle.connected.to.line.below", "Remote control") {
-              if !desktop && !host.isEmpty {
-                Button(model.busy ? "Connecting…" : "Open desktop") { model.connect() }.disabled(
-                  model.busy
-                ).buttonStyle(.borderedProminent)
-              }
-              HStack {
-                TextField("Mac name.local or private IP", text: $target).textFieldStyle(
-                  .roundedBorder)
-                Menu("Nearby") {
-                  if model.nearby.isEmpty { Text("No shared Macs found") }
-                  ForEach(model.nearby, id: \.self) { name in Button(name) { target = name } }
-                }.frame(width: 95)
-                Button("Connect") { model.share(target) }.disabled(!validHost(target))
-              }
-              HStack {
-                Button("Sharing settings") {
-                  open("x-apple.systempreferences:com.apple.Sharing-Settings.extension")
-                }
-                Button("Refresh pointer") { model.refreshPointer() }.help(
-                  "Briefly restarts Universal Control. Shared input will pause.")
-              }
+            if section == 1 && desktop {
+              tabletControls
+            } else if section == 2 {
+              remoteControls
+            } else {
+              microphone
             }
           }.padding(18)
+        }.onChange(of: section) { _, _ in
+          if model.check.running { model.finishCheck("Mic check stopped.") }
+          model.hint = ""
         }
       }
       Divider()
       HStack {
         if model.role.isEmpty {
-          Text("Version 0.2 · Preview").foregroundStyle(.secondary)
+          Text("Version 0.3 · Preview").foregroundStyle(.secondary)
         } else {
           Toggle(
             "Open at login", isOn: Binding(get: { model.autoLogin }, set: { _ in model.atLogin() }))
@@ -195,6 +349,9 @@ struct Dashboard: View {
   func open(_ value: String) { if let u = URL(string: value) { NSWorkspace.shared.open(u) } }
   func choice(_ icon: String, _ name: String, _ detail: String, _ role: String) -> some View {
     Button {
+      section = 0
+      advanced = false
+      manual = false
       model.choose(role)
     } label: {
       HStack(spacing: 16) {

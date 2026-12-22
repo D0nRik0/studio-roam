@@ -11,6 +11,7 @@ extension Bridge {
         contentRect: NSRect(x: 0, y: 0, width: 530, height: 650),
         styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView], backing: .buffered,
         defer: false)
+      w.delegate = self
       w.title = "Studio Roam"
       w.titlebarAppearsTransparent = true
       w.titleVisibility = .hidden
@@ -29,6 +30,8 @@ extension Bridge {
     return true
   }
   func loadRole() {
+    copied = false
+    result = ""
     link.studio = studio
     active = false
     key = nil
@@ -65,7 +68,9 @@ extension Bridge {
       return
     }
     if !role.isEmpty {
+      let wasOff = prefs.bool(forKey: "ReceiverOff")
       disarm()
+      prefs.set(wasOff, forKey: "ReceiverOff")
       prefs.set(false, forKey: "tailMode")
       discovery.stop()
     } else {
@@ -78,6 +83,9 @@ extension Bridge {
   }
   func refresh() {
     guard !role.isEmpty else { return }
+    let permission = AVCaptureDevice.authorizationStatus(for: .audio)
+    let blocked = permission == .denied || permission == .restricted
+    if denied != blocked { denied = blocked }
     let found = discovery.hosts
     if nearby != found { nearby = found }
     if studio {
@@ -115,9 +123,13 @@ extension Bridge {
     pb.setString(invite.text, forType: .string)
     let n = pb.changeCount
     DispatchQueue.main.asyncAfter(deadline: .now() + 120) {
-      if pb.changeCount == n { pb.clearContents() }
+      if pb.changeCount == n {
+        pb.clearContents()
+        self.copied = false
+      }
     }
-    hint = "Private invite copied. Paste it on the other Mac."
+    copied = true
+    hint = ""
   }
   func pasteInvite() {
     guard let t = NSPasteboard.general.string(forType: .string),
@@ -143,7 +155,7 @@ extension Bridge {
     prefs.set(i.publicKey, forKey: "peerKey")
     prefs.set(i.tail, forKey: "peerTail")
     prefs.set(false, forKey: "tailMode")
-    hint = "Invite saved. Enable the mic to connect."
+    hint = ""
     tick()
   }
   func setRoute(_ tail: Bool) {
