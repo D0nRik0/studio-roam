@@ -4,7 +4,10 @@ cd "$(dirname "$0")"
 bash -n Setup.command
 /bin/zsh -n login/connect.zsh.in
 mkdir -p build
-swiftc -swift-version 5 mic/Link.swift mic/Test.swift -o build/LinkTest
+swiftc -swift-version 5 app/Network.swift mic/Link.swift mic/Test.swift -o build/LinkTest
 build/LinkTest
-python3 build.py --host example-studio.local --lan 192.168.1.0/24 --ipad 'Example Tablet'
-build/'Roam Display.app'/Contents/MacOS/Display --probe
+./script/build_and_run.sh "${1:---build}"
+app="build/Studio Roam.app"
+codesign --verify --strict "$app"
+lipo "$app/Contents/MacOS/StudioRoam" -verify_arch arm64 x86_64
+plutil -lint "$app/Contents/Info.plist"

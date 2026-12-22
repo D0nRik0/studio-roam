@@ -2,6 +2,25 @@ import Foundation
 
 @main struct Test {
   static func main() throws {
+    let example = Invite(
+      host: "desk.local", user: "example", publicKey: "", tail: "100.65.0.1",
+      secret: Data(repeating: 7, count: 24))
+    precondition(Invite.parse(example.text)?.secret == example.secret)
+    precondition(Invite.parse("roam1.invalid") == nil)
+    precondition(
+      Invite.parse(
+        Invite(
+          host: "bad.local; echo", user: "example", publicKey: "", tail: "", secret: example.secret
+        ).text) == nil)
+    precondition(
+      Invite.parse(
+        Invite(
+          host: "desk.local", user: "bad;echo", publicKey: "", tail: "", secret: example.secret
+        ).text) == nil)
+    precondition(addressKind("100.64.0.1") == "tail" && addressKind("100.128.0.1") == nil)
+    precondition(
+      addressKind("10.1.2.3") == "lan" && !validHost("example.org") && !validHost("127.0.0.1"))
+    print("Invitation and route validation OK")
     let r = Link(true, test: true)
     let s = Link(false, test: true)
     let key = Data((0..<32).map { _ in UInt8.random(in: 0...255) })

@@ -1,14 +1,37 @@
 import AVFoundation
 import AppKit
+import CoreAudio
 import ServiceManagement
+import SwiftUI
 
-#if STUDIO
-  let studio = true
-#else
-  let studio = false
-#endif
-
-@main final class Bridge: NSObject, NSApplicationDelegate {
+var studio: Bool { prefs.string(forKey: "role") == "studio" }
+@main final class Bridge: NSObject, NSApplicationDelegate, ObservableObject {
+  @Published var role = prefs.string(forKey: "role") ?? ""
+  @Published var micState = "Off"
+  @Published var micDetail = "Select a role"
+  @Published var padState = "Choose your iPad"
+  @Published var nearby: [String] = []
+  @Published var pads: [String] = []
+  @Published var installed = false
+  @Published var selected = false
+  @Published var busy = false
+  @Published var hint = ""
+  @Published var autoLogin = false
+  var window: NSWindow?
+  let discovery = Nearby()
+  var legacyDisplay: Bool {
+    NSWorkspace.shared.runningApplications.contains {
+      $0.executableURL?.lastPathComponent == "iPadScreen"
+        || $0.bundleIdentifier == "local.studioroam.display"
+    }
+  }
+  var legacyMic: Bool {
+    NSWorkspace.shared.runningApplications.contains {
+      $0.executableURL?.lastPathComponent == "FridayMic"
+        || ["local.studioroam.sender", "local.studioroam.receiver"].contains(
+          $0.bundleIdentifier ?? "")
+    }
+  }
   let link = Link(studio)
   let capture = Capture(), player = Player()
   let menu = NSMenu()
@@ -45,6 +68,9 @@ import ServiceManagement
       withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
     menuItem.submenu = edit
     app.mainMenu = mainMenu
+    mainMenu.addItem(NSMenuItem())
+    edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+    edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
     let bridge = Bridge()
     app.delegate = bridge
     withExtendedLifetime(bridge) { app.run() }
@@ -53,6 +79,7 @@ import ServiceManagement
     entry.title = title
     entry.target = self
     entry.action = action
+    entry.isEnabled = true
     menu.addItem(entry)
   }
   func save(_ k: Data) throws {
@@ -66,52 +93,54 @@ import ServiceManagement
   func applicationDidFinishLaunching(_ note: Notification) {
     item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     item.menu = menu
+    menu.autoenablesItems = false
+    button("Studio Roam…", #selector(openWindow))
+    status.isEnabled = false
     menu.addItem(status)
     menu.addItem(.separator())
-    button("", #selector(toggle), arm)
-    if studio {
-      button("Allow Apple Dictation for 60 seconds", #selector(toggleDictation), dictate)
-      menu.autoenablesItems = false
-      status.isEnabled = false
-    }
-    if studio { button("Use BlackHole 2ch as default input", #selector(selectMic)) }
-    button(studio ? "Show pairing code…" : "Pair with Studio…", #selector(pair))
-    if studio { button("Reset pairing…", #selector(reset)) }
+    button("Microphone", #selector(toggle), arm)
+    button("Allow Apple Dictation for 60 seconds", #selector(toggleDictation), dictate)
+    button("Refresh shared pointer", #selector(refreshPointer))
     button("Open at login", #selector(atLogin), login)
     login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+    autoLogin = login.state == .on
     menu.addItem(.separator())
-    button("Quit", #selector(quit))
+    button("Quit Studio Roam", #selector(quit))
+    item.button?.image = NSImage(
+      systemSymbolName: "display.2", accessibilityDescription: "Studio Roam")
+    item.button?.imagePosition = .imageLeading
+    arm.isEnabled = false
     link.onData = { [weak self] data in self?.receive(data) }
     link.onClose = { [weak self] in
       self?.dictationUntil = 0
       self?.stopAudio()
       self?.retry = ProcessInfo.processInfo.systemUptime + 2
     }
-    key = try? Data(contentsOf: keyPath)
-    if key?.count != 24 { key = nil }
-    if studio && key == nil { try? save(Data((0..<24).map { _ in UInt8.random(in: 0...255) })) }
-    active =
-      key != nil
-      && ((studio && !UserDefaults.standard.bool(forKey: "ReceiverOff"))
-        || (UserDefaults.standard.bool(forKey: "Armed")
-          && AVCaptureDevice.authorizationStatus(for: .audio) == .authorized))
-    tick()
+    loadRole()
+    if !role.isEmpty { discovery.start() }
+    refresh()
+    let housekeeping = Timer(timeInterval: 3, repeats: true) { [weak self] _ in self?.refresh() }
+    RunLoop.main.add(housekeeping, forMode: .common)
     let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in self?.tick() }
     RunLoop.main.add(timer, forMode: .common)
-    if !studio && key == nil { DispatchQueue.main.async { self.pair() } }
+    if role.isEmpty || (!CommandLine.arguments.contains("--background") && !autoLogin) {
+      openWindow()
+    }
   }
   func show(_ text: String) {
-    let name = studio ? "Studio" : "Book"
     let label =
       streaming
       ? (studio && !remoteLive ? "Connecting…" : "🔴 Live")
       : (active ? (link.ready ? "Ready" : "Waiting") : "Off")
-    let title = "\(name) Mic · \(label)"
+    if micState != label { micState = label }
+    if micDetail != text { micDetail = text }
+    let title = streaming ? " 🔴 Live" : ""
     if item.button?.title != title { item.button?.title = title }
     if status.title != text {
       status.title = text
       item.button?.toolTip = text
     }
+    arm.isEnabled = key != nil && !asked
     arm.title =
       active ? "Disarm and disconnect" : (studio ? "Enable receiver" : "Arm automatic mic")
   }
@@ -122,6 +151,7 @@ import ServiceManagement
     player.stop()
   }
   func tick() {
+    if role.isEmpty { return }
     link.poll()
     if studio {
       if !active || !link.ready { dictationUntil = 0 }
@@ -150,12 +180,15 @@ import ServiceManagement
       retry = 0
     }
     guard ip != nil else {
-      show("Waiting for home Wi-Fi")
+      show("No network address for this route")
       return
     }
     if link.now >= retry && (studio ? link.server == nil : link.peer == nil) {
       retry = link.now + 3
-      try? link.open(key)
+      do { try link.open(key) } catch {
+        show("Check your network and invite")
+        return
+      }
     }
     if studio {
       guard let id = device("BlackHole 2ch") else {
@@ -242,6 +275,7 @@ import ServiceManagement
   func disarm() {
     if studio { UserDefaults.standard.set(true, forKey: "ReceiverOff") }
     active = false
+    dictationUntil = 0
     stopAudio()
     link.close()
     UserDefaults.standard.set(false, forKey: "Armed")
@@ -262,11 +296,17 @@ import ServiceManagement
       tick()
       return
     }
+    if legacyMic {
+      alert(
+        "Another microphone helper is running",
+        "Disarm and quit your previous sender before arming Studio Roam.")
+      return
+    }
     guard !asked else { return }
     if AVCaptureDevice.authorizationStatus(for: .audio) == .denied {
       alert(
         "Microphone access is off",
-        "Allow Roam Mic Sender in System Settings → Privacy & Security → Microphone.")
+        "Allow Studio Roam in System Settings → Privacy & Security → Microphone.")
       return
     }
     let a = NSAlert()
@@ -293,47 +333,7 @@ import ServiceManagement
     a.informativeText = message
     a.runModal()
   }
-  @objc func pair() {
-    NSApp.activate(ignoringOtherApps: true)
-    if studio {
-      guard let key else { return }
-      let a = NSAlert()
-      a.messageText = "Pair your MacBook"
-      a.informativeText =
-        "Paste this private code into Roam Mic Sender on your MacBook. Keep it private.\n\n"
-        + key.base64EncodedString()
-      a.addButton(withTitle: "Copy code")
-      a.addButton(withTitle: "Close")
-      if a.runModal() == .alertFirstButtonReturn {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(key.base64EncodedString(), forType: .string)
-      }
-    } else {
-      disarm()
-      let a = NSAlert()
-      a.messageText = "Pair with your Mac Studio"
-      a.informativeText =
-        "Paste the private code from Studio Mic → Show pairing code. Then choose Arm automatic mic from the Book Mic menu."
-      let t = NSTextField(frame: NSRect(x: 0, y: 0, width: 350, height: 28))
-      t.placeholderString = "Pairing code"
-      a.accessoryView = t
-      a.window.initialFirstResponder = t
-      a.addButton(withTitle: "Pair")
-      a.addButton(withTitle: "Cancel")
-      guard a.runModal() == .alertFirstButtonReturn else { return }
-      guard
-        let k = Data(base64Encoded: t.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)),
-        k.count == 24
-      else {
-        alert("Check the pairing code", "Use the entire code from the Studio menu.")
-        return
-      }
-      do {
-        try save(k)
-        tick()
-      } catch { alert("Cannot save pairing", error.localizedDescription) }
-    }
-  }
+  @objc func pair() { openWindow() }
   @objc func reset() {
     let a = NSAlert()
     a.messageText = "Disconnect the MacBook and change the code?"
@@ -367,12 +367,22 @@ import ServiceManagement
         try SMAppService.mainApp.register()
       }
       login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+      autoLogin = login.state == .on
       if SMAppService.mainApp.status == .requiresApproval {
         SMAppService.openSystemSettingsLoginItems()
       }
     } catch { alert("Login item", error.localizedDescription) }
   }
   @objc func quit() {
+    if roamCompanion() {
+      let a = NSAlert()
+      a.messageText = "Quit and release the companion display?"
+      a.informativeText =
+        "Your iPad may disconnect. Make sure you have another way to control this Mac."
+      a.addButton(withTitle: "Cancel")
+      a.addButton(withTitle: "Quit")
+      guard a.runModal() == .alertSecondButtonReturn else { return }
+    }
     link.close()
     NSApp.terminate(nil)
   }

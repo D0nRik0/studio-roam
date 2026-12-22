@@ -1,71 +1,66 @@
 # Studio Roam
 
-**Use an iPad as your Mac desktop and a nearby MacBook as its microphone.**
+**One menu bar app for a desktop Mac, a MacBook and an iPad.**
 
-Press the mic button in a desktop app. The paired MacBook starts sending its built-in mic when the app opens the virtual input. When the last app releases that input, the mic goes idle. The Mac Studio stays at the desk.
+Use a nearby MacBook as an on-demand microphone, reconnect a trusted iPad as your desktop display, and open the other Mac’s screen. Install the same app on both Macs. No app goes on the iPad.
 
-Studio Roam is a collection of small macOS tools. Build just the parts you want.
+[Download the macOS preview](https://github.com/D0nRik0/studio-roam/releases/download/v0.2.0/Studio-Roam.dmg) · [Release notes and checksum](https://github.com/D0nRik0/studio-roam/releases/tag/v0.2.0)
 
-| Component | Runs on | What it does |
-| --- | --- | --- |
-| Roam Mic Receiver | Desktop Mac | Watches BlackHole 2ch for recording requests and routes incoming audio to it |
-| Roam Mic Sender | MacBook | Sends live audio when armed and requested by the paired receiver |
-| Roam Display | Desktop Mac | Reconnects a named iPad after login and creates a companion display for monitor-free Sidecar |
-| Studio Login | Second Mac | Experimental Apple Shortcut for FileVault unlock followed by Screen Sharing |
+## Start here
 
-### What has worked so far
+1. On each Mac running macOS 14.2 or later, open the disk image, drag **Studio Roam** to **Applications**, eject the image and open the app. The universal binary includes Apple silicon and Intel. **This early preview is ad hoc signed and not Apple-notarized.** Gatekeeper may block a downloaded copy. Review [Apple’s safety guidance](https://support.apple.com/en-us/102445) or build from reviewed source. Keep system protections enabled.
+2. Choose **Desktop Mac** on the Mac you want to work on. Choose **Companion Mac** on the laptop. Allow local network access. Find the two-display icon in the menu bar to reopen setup.
+3. On the desktop, click **Copy invite**. On the companion, click **Paste invite** and check the desktop name. Use Universal Clipboard or a trusted private clipboard transfer. The desktop tries to clear its unchanged clipboard after two minutes. That does not invalidate a copied invite. Choose **Reset pairing** on the desktop if it was exposed.
+4. Use the sections you need. Enable **Open at login** on each Mac after testing. For an iPad-only setup, skip pairing.
 
-The original two-Mac setup supported spoken dictation in a desktop chat, a USB-connected iPad as the primary display after login, and remote access from the MacBook. The public build uses configurable names and separate app identities. Its build and local transport tests have passed. A complete reboot using the shortcut alone and seamless cable-to-wireless handoff still need verification. Keep a recovery display available for your first test.
+**Upgrading from separate helpers?** Your previous mic pairing does not transfer. Disarm and quit both old mic helpers before arming the new one. Remove their login items. Keep a recovery screen or Screen Sharing session ready before retiring an old iPad helper. Studio Roam defers display control while it detects the previous helper.
 
-## Build on the desktop Mac
+## Speak into the MacBook
 
-Use macOS 14.2 or later for the audio tools, Xcode or its command line tools with a recent macOS SDK, and Python 3.9+. For the display tool, first verify [Apple Sidecar](https://support.apple.com/en-us/102597) works manually. The optional FileVault feature needs [Apple silicon and macOS 26 or later](https://support.apple.com/guide/security/managing-filevault-sec8447f5049/web).
+Install [BlackHole 2ch](https://existential.audio/blackhole/) separately on the desktop Mac. The app detects it and offers **Set default input**. Keep speakers or headphones as output. Open **Arm automatic mic** on the companion, read the prompt and allow microphone access.
 
-1. Clone this repository or download its source ZIP and extract it.
-2. Review and double-click **Setup.command** in Finder. It asks which components to build. If you prefer Terminal, run `bash Setup.command` from this directory.
-3. Check the suggested network. Both Macs must be on the same trusted private IPv4 /24 network. A VPN may prevent automatic detection. Enter the exact iPad name from Settings → General → About if you want the display helper.
-4. Copy the apps you want from **build** into Applications on the appropriate Mac. The MacBook only needs the sender and any desired login files. The apps are locally ad hoc signed and not notarized. Keep macOS security checks enabled.
+| Menu status | What to expect |
+| --- | --- |
+| Off | The receiver or sender is disabled, or the companion needs an invite. |
+| Waiting | Check both Macs are awake and on the same route. Check BlackHole on the desktop. |
+| Ready | Paired and idle. Start recording in a desktop app. |
+| Live | The mic is streaming. Stop recording and verify that Ready returns. |
 
-For a reproducible build, substitute your own Bonjour hostname, network and iPad name. The build never changes sharing permissions or restarts a Mac.
+Any desktop app opening BlackHole for input can trigger an armed sender. Some apps keep the input open while muted. **Disarm and disconnect** on the companion stops capture. Arming persists across launches. The two Apple speech services that held input open in testing are ignored by default. Choose **Dictation · 60s** on the desktop for Apple keyboard dictation. It can start transmission immediately. You can end this exception early.
+
+## Use the iPad and pointer
+
+First verify [Sidecar](https://support.apple.com/en-us/102597) manually. Unlock the iPad, connect over USB, trust the desktop, then select its name in **iPad display**. Selection starts a connection and enables automatic retry. You can also click **Connect** for a wireless attempt. Turning off **Auto** stops retries and leaves the current display in place.
+
+The experimental helper uses private Apple APIs. It can change display mirroring and creates a 1366 × 1024 HiDPI companion for monitor-free use. USB detection does not establish the transport Sidecar chose. Keep a backup screen for your first test and before quitting. OS updates may affect compatibility. Sidecar starts after desktop login.
+
+Configure [Universal Control](https://support.apple.com/en-us/102459) on both Macs. If the pointer stutters, **Refresh shared pointer** restarts the local Universal Control process, briefly interrupting shared keyboard and pointer input. Push the pointer across the screen edge to reconnect.
+
+## Reach your desktop
+
+- **Nearby** uses Bonjour to list Macs advertising Screen Sharing. Choose a Mac or enter its local name or private IPv4 address, then click **Connect**. Enable [Screen Sharing](https://support.apple.com/guide/mac-help/mh11848/mac) only on Macs you intend to control, restricted to your account.
+- **Open desktop** on the companion uses the invitation. On the local route, if Screen Sharing is unavailable and the invite includes the desktop’s SSH public host key, Studio Roam attempts a pinned SSH login before opening Screen Sharing. Enable Remote Login before copying the invite if you need this option. Authentication stays in local prompts. Screen Sharing may ask again.
+- **FileVault** remains enabled. [Remote unlock](https://support.apple.com/guide/security/managing-filevault-sec8447f5049/web) requires Apple silicon, macOS 26 or later and a supported startup network. Verify the full restart on your own hardware before relying on it. Do not accept an unexpected password prompt.
+- **Tailscale** is optional. Connect both Macs to your own tailnet, copy a new invite with Tailscale running, then choose Tailscale on both Macs. The preview looks for a tunnel interface with a 100.64.0.0/10 IPv4 address. Other VPNs with similar addresses can interfere. This route supports mic audio and Screen Sharing after startup. It does not run during FileVault preboot or extend the range of Sidecar or Universal Control.
+
+## Privacy and testing
+
+The private invite contains a reusable audio pairing secret, local hostname, short account name, optional tunnel IP and optional SSH public key. Never include it in chat, screenshots or bug reports. Audio is 48 kHz mono PCM over paired TLS on TCP 49874. The app handles one peer at a time. It stores a pairing key in a user-only file under `~/Library/Application Support/StudioRoam/` and connection preferences in user defaults. It does not record audio to disk. Receiving apps control their own recordings. No router port forwarding is needed.
+
+The separate prototypes were used for real dictation, iPad display and remote desktop sessions. The unified preview was built and checked on Apple silicon. Automated checks cover pairing validation, synthetic audio frames, timeout handling and packaging. Cross-Mac audio, Intel execution, Tailscale away from home, cable handoff and a full FileVault restart with the unified app need further testing.
+
+## Build and verify
+
+With Xcode or recent macOS command line tools, double-click **Setup.command** to build a local disk image or run the commands below. Quit the unified app first if it is running. The optional route checks open a temporary listener and exchange synthetic data on one Mac. They never open the mic.
 
 ```sh
-python3 build.py --host studio.local --lan 192.168.1.0/24 --ipad "My iPad"
+./test.sh --package
+./script/check_routes.sh --tailscale  # omit --tailscale for LAN only
+./script/build_and_run.sh --verify
 ```
 
-## Pair the microphone
-
-1. On the desktop, install [BlackHole 2ch](https://github.com/ExistentialAudio/BlackHole) separately. Open **Roam Mic Receiver**. Choose **Studio Mic → Use BlackHole 2ch as default input**. Keep speakers or headphones as your output.
-2. Open **Roam Mic Sender** on the MacBook. Allow local networking. Choose **Studio Mic → Show pairing code** on the desktop and enter that private code directly in the sender. Keep it out of chats, screenshots and issue reports.
-3. Choose **Book Mic → Arm automatic mic** and grant microphone access on the MacBook. Optionally enable **Open at login** on both Macs. The sender remembers whether you armed it.
-4. Check for **Ready**. Open your chat mic on the desktop, wait for **Live**, speak a sentence and verify the transcription. Close the input and check that the mic returns to **Ready**.
-
-**Privacy matters.** Any app that opens BlackHole for input can request the armed mic. In-app mute, audio settings meters and background processes can keep the input open. Use **Book Mic → Disarm and disconnect** to stop transmission. Two Apple speech services are ignored by default because they can keep the input open. For keyboard dictation, choose **Studio Mic → Allow Apple Dictation for 60 seconds**. This can start audio immediately. End the exception early from the same menu.
-
-The helpers send 48 kHz mono PCM over a paired TLS connection on TCP 49872. They do not save audio. The receiving app may record it. Pairing secrets are stored as user-only files under `~/Library/Application Support/StudioRoam/`. Reset pairing on the receiver if the code is exposed. Avoid sharing the generated build directory. Do not forward ports on your router. This version does not route audio over Tailscale.
-
-## Use the iPad
-
-Open **Roam Display** after signing into macOS. Connect a trusted iPad over USB. The menu lets you retry wirelessly or pause reconnection. To start automatically, add Roam Display to **System Settings → General → Login Items**. For shared input, configure [Universal Control](https://support.apple.com/en-us/102459) on both Macs.
-
-The display helper uses private macOS APIs that can change with system updates. It creates a virtual 1366 × 1024 HiDPI companion and can change display mirroring for the session. Any attached iPad triggers discovery, but the Sidecar target is selected by name. USB detection alone cannot tell you which transport Sidecar chose. Keep the helper running while the iPad is your only display. Reattach a monitor before quitting it.
-
-## Optional remote login
-
-Sidecar starts in a signed-in desktop session. A connected USB cable cannot display the FileVault unlock screen. For a planned test, first verify that you can sign in from the second Mac with [Screen Sharing](https://support.apple.com/guide/mac-help/mh11848/mac). Limit access to your account. Remote Login is also needed for the SSH unlock step.
-
-Build on the desktop Mac with `python3 build.py --host studio.local --login shortname`. This reads the local Ed25519 **public** host key and uses Apple's Shortcuts signing service. Review [the shell action](login/connect.zsh.in) before signing. Copy the generated files privately to the second Mac.
-
-- **Studio Screen.inetloc** opens Screen Sharing directly when the disk is unlocked.
-- **Studio Login.shortcut** checks Screen Sharing first. If unavailable, it attempts SSH with a pinned host key and a hidden password prompt, then waits for Screen Sharing. Shortcuts may require permission to run scripts. A separate desktop login may be necessary. Cancel if the destination is unexpected.
-
-This workflow needs a reachable local network during startup. A different preboot host key or unavailable Bonjour name can prevent connection. Verify identity independently and never disable host checking. Keep FileVault enabled. This is an experimental recovery aid, not a guaranteed way into an unattended machine.
-
-## Test and remove
-
-Run `./test.sh` in a **fresh checkout** on macOS. It builds sample apps in build/, checks shell syntax, exercises the loopback link with synthetic data, and runs a read-only USB probe. A rejected test pairing is expected. The test uses TCP 49873 and does not open the microphone. Rebuild with your actual settings before installing.
-
-To remove, disarm the sender, disable login items, select a different input, reconnect a physical display, quit the helpers and remove the apps. Remove the imported shortcut and any pairing files separately. BlackHole is managed independently.
+To remove, disarm the companion, disable Open at login, select a different input, connect a recovery display, quit both copies and remove the apps. Delete pairing files separately. BlackHole and Tailscale are independent installations.
 
 ## Related projects
 
-[auto-ipad-sidecar](https://github.com/koonweee/auto-ipad-sidecar) and [Maccar](https://github.com/vidokun/Maccar) explore monitor-free Sidecar. [MicBridge](https://github.com/iecht/micbridge) shares a MacBook microphone on demand. [fv-ssh-unlock](https://github.com/shoon/fv-ssh-unlock) handles remote FileVault unlock. Studio Roam combines these use cases in one setup.
+[auto-ipad-sidecar](https://github.com/koonweee/auto-ipad-sidecar) and [Maccar](https://github.com/vidokun/Maccar) explore monitor-free Sidecar. [MicBridge](https://github.com/iecht/micbridge) shares a MacBook microphone on demand. [fv-ssh-unlock](https://github.com/shoon/fv-ssh-unlock) handles remote FileVault unlocking.

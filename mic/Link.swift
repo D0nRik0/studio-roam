@@ -2,29 +2,6 @@ import Foundation
 import Network
 import Security
 
-private let networkPrefix =
-  Bundle.main.object(forInfoDictionaryKey: "LANPrefix") as? String ?? "unconfigured."
-func homeIP() -> String? {
-  var first: UnsafeMutablePointer<ifaddrs>?
-  guard getifaddrs(&first) == 0 else { return nil }
-  defer { freeifaddrs(first) }
-  var current = first
-  while let item = current?.pointee {
-    current = item.ifa_next
-    guard let addr = item.ifa_addr, addr.pointee.sa_family == AF_INET,
-      String(cString: item.ifa_name).hasPrefix("en")
-    else { continue }
-    var chars = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-    if getnameinfo(
-      addr, socklen_t(addr.pointee.sa_len), &chars, socklen_t(chars.count), nil, 0, NI_NUMERICHOST)
-      == 0
-    {
-      let ip = String(cString: chars)
-      if ip.hasPrefix(networkPrefix) { return ip }
-    }
-  }
-  return nil
-}
 enum LocalError: Error { case outsideHome }
 
 func secure(_ key: Data, loopback: Bool) -> NWParameters {
@@ -41,16 +18,19 @@ func secure(_ key: Data, loopback: Bool) -> NWParameters {
   let p = NWParameters(tls: tls, tcp: tcp)
   if loopback {
     p.requiredInterfaceType = .loopback
-  } else {
-    p.prohibitedInterfaceTypes = [.cellular, .other, .loopback]
+  } else if !tailMode {
+    p.prohibitedInterfaceTypes = [.cellular, .other]
   }
   (p.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options)?.version = .v4
   p.allowLocalEndpointReuse = true
   return p
 }
 final class Link {
-  let studio: Bool, local: Bool
+  var studio: Bool, local: Bool
   let port: NWEndpoint.Port
+  let monitor = NWPathMonitor()
+  private var interfaces: [NWInterface] = []
+  deinit { monitor.cancel() }
   var server: NWListener?
   var peer: NWConnection?
   var ready = false
@@ -64,17 +44,28 @@ final class Link {
   init(_ receiver: Bool, test: Bool = false) {
     studio = receiver
     local = test
-    port = test ? 49873 : 49872
+    port = test ? 49873 : 49874
+    if !test {
+      monitor.pathUpdateHandler = { [weak self] path in self?.interfaces = path.availableInterfaces
+      }
+      monitor.start(queue: .main)
+    }
   }
   func open(_ key: Data) throws {
     let p = secure(key, loopback: local)
+    if !local && tailMode {
+      guard let route = routeAddress(true),
+        let vpn = interfaces.first(where: { $0.type == .other && $0.name == route.interface })
+      else { throw LocalError.outsideHome }
+      p.requiredInterface = vpn
+    }
     if studio {
       guard server == nil else { return }
-      if !local {
+      if !local && !tailMode {
         guard let ip = homeIP() else { throw LocalError.outsideHome }
         p.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host(ip), port: port)
       }
-      let s = try NWListener(using: p, on: local ? port : .any)
+      let s = try NWListener(using: p, on: local || tailMode ? port : .any)
       server = s
       s.stateUpdateHandler = { [weak self, weak s] state in
         if case .failed(let e) = state, self?.server === s {
@@ -82,14 +73,15 @@ final class Link {
           self?.close()
         }
       }
-      s.newConnectionHandler = { [weak self] c in
-        guard let self, self.peer == nil else {
+      s.newConnectionHandler = { [weak self, weak s] c in
+        guard let self, let s, self.server === s, self.peer == nil else {
           c.cancel()
           return
         }
         if !self.local {
           guard case .hostPort(let host, _) = c.endpoint,
-            host.debugDescription.hasPrefix(networkPrefix)
+            addressKind(String(host.debugDescription.split(separator: "%")[0]))
+              == (tailMode ? "tail" : "lan")
           else {
             c.cancel()
             return
@@ -103,7 +95,9 @@ final class Link {
       if local {
         host = "127.0.0.1"
       } else {
-        guard let name = Bundle.main.object(forInfoDictionaryKey: "StudioHost") as? String else {
+        guard let name = prefs.string(forKey: tailMode ? "peerTail" : "peerHost"),
+          tailMode ? addressKind(name) == "tail" : validHost(name)
+        else {
           throw LocalError.outsideHome
         }
         host = NWEndpoint.Host(name)
